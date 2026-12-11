@@ -32,6 +32,12 @@ namespace TLDDejank
         public static ConfigEntry<bool> FixRadioMaterialAndStations;
         public static ConfigEntry<bool> FixAttachableScanAlloc;
         public static ConfigEntry<bool> FixMiscBlunders;
+        public static ConfigEntry<bool> FixSmallObjectThrowVelocity;
+
+        // Block D — TLD-RevaMP multiplayer netcode optimizations
+        public static ConfigEntry<bool> RevaMpDisableDebugTelemetry;
+        public static ConfigEntry<bool> RevaMpCacheHotGetComponents;
+        public static ConfigEntry<float> RevaMpCopyFarShadowsDist;
 
         public static void Bind(ConfigFile cfg)
         {
@@ -86,6 +92,16 @@ namespace TLDDejank
                 "Replace OverlapSphere + LINQ .OrderBy().ToArray() in attachablescript.Scan() with zero-alloc O(N) nearest-slot scan.");
             FixMiscBlunders = cfg.Bind(secC, "C15_FixMiscBlunders", true,
                 "Fix explosionscript.Explode() ignoring computed power, tankscript.OnDestroy() null guard, and AirPlaneSpawnScript.Upd() spawning at world origin.");
+            FixSmallObjectThrowVelocity = cfg.Bind(secC, "C16_FixSmallObjectThrowVelocity", true,
+                "Clamp minimum effective mass (0.75 kg) and max throw speed (28 m/s) in pickupable.Drop() so tossing small items cannot launch them at 900+ km/h and kill players.");
+
+            const string secD = "D. TLD-RevaMP Netcode Optimizations";
+            RevaMpDisableDebugTelemetry = cfg.Bind(secD, "D1_DisableDebugTelemetry", true,
+                "Disable TLD-RevaMP background debug-only PoiCensusTick (5s O(N^2) building scan) and AnomalyWatch car census.");
+            RevaMpCacheHotGetComponents = cfg.Bind(secD, "D2_CacheHotGetComponents", true,
+                "Cache GetComponent<Rigidbody>() in 20Hz Entities.TickOwnedState and GetComponent<BodyContactRelay>() in BodyNearTick.");
+            RevaMpCopyFarShadowsDist = cfg.Bind(secD, "D3_CopyFarShadowsDistance", 45f,
+                new ConfigDescription("Disable shadows on remote players' car copies beyond this distance in metres (0 = disabled).", new AcceptableValueRange<float>(0f, 200f)));
         }
     }
 }

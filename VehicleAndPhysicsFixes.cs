@@ -489,5 +489,72 @@ namespace TLDDejank
                 return false;
             }
         }
+
+        // C16: pickupable.Drop() divides `throwForce * Time.fixedDeltaTime / RB.mass` with no mass floor or speed cap.
+        // Light items (0.05-0.2 kg) get launched at 250+ m/s (900+ km/h), killing players on contact and triggering RevaMP Plausibility warnings.
+        [HarmonyPatch(typeof(pickupable), nameof(pickupable.Drop), new Type[0])]
+        public static class SmallObjectThrowVelocityPatch
+        {
+            public static void Prefix(pickupable __instance, out Vector3 __state)
+            {
+                __state = __instance != null ? __instance.throwForce : Vector3.zero;
+            }
+
+            public static void Postfix(pickupable __instance, Vector3 __state)
+            {
+                if (!DejankConfig.FixSmallObjectThrowVelocity.Value)
+                    return;
+                if (__instance == null || __instance.RB == null)
+                    return;
+
+                float forceMag = __state.magnitude;
+                if (forceMag > 0.0001f)
+                {
+                    float safeDelta = DejankMath.ComputeSafeThrowDeltaSpeed(forceMag, Time.fixedDeltaTime, __instance.RB.mass);
+                    Vector3 baseVel = __instance.v1;
+                    // Guard against absurd PhysX depenetration spikes in v1 right at release
+                    if (mainscript.s != null && mainscript.s.player != null && mainscript.s.player.RB != null)
+                    {
+                        Vector3 plVel = mainscript.s.player.RB.velocity;
+                        Vector3 rel = baseVel - plVel;
+                        if (rel.magnitude > 20f)
+                            baseVel = plVel + rel.normalized * 20f;
+                    }
+                    __instance.RB.velocity = baseVel + (__state / forceMag) * safeDelta;
+                }
+                else if (mainscript.s != null && mainscript.s.player != null && mainscript.s.player.RB != null)
+                {
+                    // Even on a gentle drop (no throwForce), prevent PhysX hand-release depenetration from launching tiny objects
+                    Vector3 plVel = mainscript.s.player.RB.velocity;
+                    Vector3 rel = __instance.RB.velocity - plVel;
+                    if (rel.magnitude > 25f)
+                        __instance.RB.velocity = plVel + rel.normalized * 25f;
+                }
+            }
+        }
+
+        // C17: jointHelpScript.FreezeStart() dereferences joint.connectedBody.transform without null check,
+        // throwing NullReferenceException inside mountStuff.Store -> Entities.EnsurePoseLock and aborting Mp.Tick entities mid-frame.
+        [HarmonyPatch(typeof(jointHelpScript), nameof(jointHelpScript.FreezeStart))]
+        public static class JointHelpFreezeStartNrePatch
+        {
+            public static bool Prefix(jointHelpScript __instance)
+            {
+                if (__instance == null) return false;
+                var j1 = __instance.GetComponent<CharacterJoint>();
+                if (j1 != null && j1.connectedBody == null)
+                {
+                    UnityEngine.Object.Destroy(j1);
+                    return false;
+                }
+                var j2 = __instance.GetComponent<ConfigurableJoint>();
+                if (j2 != null && j2.connectedBody == null)
+                {
+                    UnityEngine.Object.Destroy(j2);
+                    return false;
+                }
+                return true;
+            }
+        }
     }
 }

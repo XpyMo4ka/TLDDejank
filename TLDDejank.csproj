@@ -8,9 +8,13 @@
     <Deterministic>true</Deterministic>
     <DebugType>none</DebugType>
     <GenerateDependencyFile>false</GenerateDependencyFile>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <GameDir>d:\SteamLibrary\steamapps\common\The Long Drive</GameDir>
-    <Managed>$(GameDir)\TheLongDrive_Data\Managed</Managed>
+    <PathMap>$(MSBuildProjectDirectory)=/src/$(MSBuildProjectName)</PathMap>
+    <GameDir Condition="'$(GameDir)' == ''">$(TLD_DIR)</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' And '$(OS)' == 'Windows_NT'">C:/Program Files (x86)/Steam/steamapps/common/The Long Drive</GameDir>
+    <GameDir Condition="'$(GameDir)' == ''">$(HOME)/.local/share/Steam/steamapps/common/The Long Drive</GameDir>
+    <Managed>$(GameDir)/TheLongDrive_Data/Managed</Managed>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="TLDDejank.Tests\**" />

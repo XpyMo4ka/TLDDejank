@@ -249,5 +249,27 @@ namespace TLDDejank
                 return _sb.ToString();
             }
         }
+
+        /// <summary>
+        /// Computes a safe throw impulse delta-speed for pickupable.Drop().
+        /// Vanilla divides `throwForce * fixedDeltaTime / RB.mass` with no lower mass floor or speed cap,
+        /// launching tiny items (0.05 kg) at 250+ m/s (900+ km/h) and instantly killing nearby players.
+        /// </summary>
+        public static float ComputeSafeThrowDeltaSpeed(
+            float forceMagnitude, float fixedDeltaTime, float mass,
+            float minEffectiveMass = 0.75f, float maxAddedSpeed = 28f)
+        {
+            if (float.IsNaN(forceMagnitude) || float.IsInfinity(forceMagnitude) || forceMagnitude <= 0f)
+                return 0f;
+            if (float.IsNaN(fixedDeltaTime) || float.IsInfinity(fixedDeltaTime) || fixedDeltaTime <= 0f)
+                return 0f;
+            float effMass = (float.IsNaN(mass) || float.IsInfinity(mass) || mass < minEffectiveMass)
+                ? minEffectiveMass
+                : mass;
+            float delta = forceMagnitude * fixedDeltaTime / effMass;
+            if (float.IsNaN(delta) || float.IsInfinity(delta) || delta < 0f)
+                return 0f;
+            return delta > maxAddedSpeed ? maxAddedSpeed : delta;
+        }
     }
 }

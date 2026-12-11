@@ -11,7 +11,7 @@ namespace TLDDejank
     {
         public const string PluginGuid = "tlddejank.fixes";
         public const string PluginName = "TLDDejank";
-        public const string PluginVersion = "1.0.0";
+        public const string PluginVersion = "1.1.2";
 
         public static ManualLogSource Log;
         public static Harmony HarmonyInstance;
@@ -31,6 +31,20 @@ namespace TLDDejank
             applied += TryPatch(typeof(VehicleAndPhysicsFixes), "Block C1-C6 (Vehicle & Physics)");
             applied += TryPatch(typeof(GameplayAndLeakFixes), "Block C7-C9,C13,C15 (Gameplay & Leaks)");
             applied += TryPatch(typeof(PerformanceFixes), "Block C10-C12,C14 (Performance & GC)");
+
+            if (HasRevaMP)
+            {
+                try
+                {
+                    int dCount = RevaMpNetcodeFixes.Apply(HarmonyInstance);
+                    Log.LogInfo($"  [OK] Block D (TLD-RevaMP Netcode): {dCount} patches/tweaks");
+                    applied++;
+                }
+                catch (Exception ex)
+                {
+                    Log.LogError($"  [FAIL] Block D (TLD-RevaMP Netcode): {ex}");
+                }
+            }
 
             Log.LogInfo($"{PluginName} v{PluginVersion} initialized ({applied} patch groups active, RevaMP detected: {HasRevaMP}).");
         }

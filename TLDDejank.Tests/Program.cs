@@ -10,9 +10,28 @@ namespace TLDDejank.Tests
 {
     internal static class Program
     {
-        private const string GameDir = @"d:\SteamLibrary\steamapps\common\The Long Drive";
-        private const string AssemblyCSharpPath = GameDir + @"\TheLongDrive_Data\Managed\Assembly-CSharp.dll";
-        private const string ModDllPath = GameDir + @"\ModDev\TLDDejank\bin\Release\net472\TLDDejank.dll";
+        private static readonly string GameDir = FindGameDir();
+        private static readonly string AssemblyCSharpPath = Path.Combine(GameDir, "TheLongDrive_Data", "Managed", "Assembly-CSharp.dll");
+        private static readonly string ModDllPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "bin", "Release", "net472", "TLDDejank.dll"));
+
+        private static string FindGameDir()
+        {
+            string env = Environment.GetEnvironmentVariable("TLD_DIR");
+            if (!string.IsNullOrWhiteSpace(env) && Directory.Exists(env)) return env;
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null)
+            {
+                if (File.Exists(Path.Combine(dir.FullName, "TheLongDrive_Data", "Managed", "Assembly-CSharp.dll")))
+                    return dir.FullName;
+                dir = dir.Parent;
+            }
+            string[] candidates =
+            {
+                @"C:\Program Files (x86)\Steam\steamapps\common\The Long Drive",
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "share", "Steam", "steamapps", "common", "The Long Drive")
+            };
+            return candidates.FirstOrDefault(Directory.Exists) ?? candidates[0];
+        }
 
         private static int _passed;
         private static int _failed;
@@ -33,6 +52,7 @@ namespace TLDDejank.Tests
             Run("SafeParseInt handles empty/garbage/out-of-range inputs", TestSafeParseInt);
             Run("ComputeRms computes exact RMS amplitude", TestComputeRms);
             Run("ConsoleRingBuffer bounds line count and preserves FIFO order", TestConsoleRingBuffer);
+            Run("ComputeSafeThrowDeltaSpeed clamps tiny-mass throw spikes", TestSafeThrowDeltaSpeed);
 
             // 2. Mono.Cecil verification against Assembly-CSharp.dll and compiled TLDDejank.dll
             Run("All [HarmonyPatch] targets exist in Assembly-CSharp.dll", TestAllHarmonyTargetsExist);
@@ -44,6 +64,7 @@ namespace TLDDejank.Tests
             Run("IL Transpiler pattern: radioscript.Update set_material", TestIlRadioMaterial);
             Run("IL Transpiler pattern: metalDetectorScript.Scan discarded OrderBy", TestIlMetalDetectorOrderBy);
             Run("IL Transpiler pattern: explosionscript.Explode explosionForce + explosionForce", TestIlExplosionForce);
+            Run("Block D (TLD-RevaMP) targets & IL GetComponent patterns exist", TestRevaMpBlockDTargets);
 
             Console.WriteLine($"\nResult: {_passed} passed, {_failed} failed.");
             return _failed == 0 ? 0 : 1;
@@ -189,6 +210,19 @@ namespace TLDDejank.Tests
             ring.Append("L4");
             Assert(ring.Count == 3, "count capped at 3");
             Assert(ring.BuildText() == "L2\nL3\nL4", $"unexpected text: {ring.BuildText()}");
+        }
+
+        private static void TestSafeThrowDeltaSpeed()
+        {
+            // Tiny 0.05 kg item with huge throwForce would be 2000*0.02/0.05 = 800 m/s in vanilla; must clamp to 28 m/s
+            float tiny = DejankMath.ComputeSafeThrowDeltaSpeed(2000f, 0.02f, 0.05f);
+            AssertNear(tiny, 28f, 1e-4f, "tiny item clamped to 28 m/s");
+            // Normal 5 kg item with moderate force: 500*0.02/5 = 2 m/s unchanged
+            float normal = DejankMath.ComputeSafeThrowDeltaSpeed(500f, 0.02f, 5f);
+            AssertNear(normal, 2f, 1e-4f, "normal item unchanged");
+            // Zero/NaN mass uses floor (0.75 kg)
+            float zeroMass = DejankMath.ComputeSafeThrowDeltaSpeed(75f, 0.02f, 0f);
+            AssertNear(zeroMass, 2f, 1e-4f, "zero mass uses 0.75 kg floor");
         }
 
         // --- Mono.Cecil Verification ---
@@ -432,6 +466,44 @@ namespace TLDDejank.Tests
                 }
             }
             Assert(found, "Expected explosionForce + explosionForce IL pattern in explosionscript.Explode");
+        }
+
+        private static void TestRevaMpBlockDTargets()
+        {
+            string revampPath = Path.Combine(GameDir, "BepInEx", "plugins", "TLDRevamp", "TLDRevamp.dll");
+            if (!File.Exists(revampPath)) return;
+
+            using var revampAsm = LoadAsm(revampPath);
+            var repairT = FindType(revampAsm, "TLDRevamp.Net.EntityRepair");
+            Assert(repairT?.Methods.Any(m => m.Name == "PoiCensusTick") == true, "EntityRepair.PoiCensusTick missing");
+
+            var entitiesT = FindType(revampAsm, "TLDRevamp.Net.Entities");
+            Assert(entitiesT?.Fields.Any(f => f.Name == "AnomalyWatch") == true, "Entities.AnomalyWatch missing");
+            Assert(entitiesT?.Methods.Any(m => m.Name == "AnomalyTick") == true, "Entities.AnomalyTick missing");
+
+            var tickOwned = entitiesT?.Methods.FirstOrDefault(m => m.Name == "TickOwnedState");
+            Assert(tickOwned != null, "Entities.TickOwnedState missing");
+            bool hasRbGetComp = tickOwned.Body.Instructions.Any(i =>
+                (i.OpCode == OpCodes.Callvirt || i.OpCode == OpCodes.Call) &&
+                i.Operand is GenericInstanceMethod gim &&
+                gim.Name == "GetComponent" &&
+                gim.GenericArguments.Count == 1 &&
+                gim.GenericArguments[0].Name == "Rigidbody");
+            Assert(hasRbGetComp, "Entities.TickOwnedState expected GetComponent<Rigidbody>() call");
+
+            var cargoT = FindType(revampAsm, "TLDRevamp.Net.EntityCargoInteraction");
+            var bodyNear = cargoT?.Methods.FirstOrDefault(m => m.Name == "BodyNearTick");
+            Assert(bodyNear != null, "EntityCargoInteraction.BodyNearTick missing");
+            bool hasRelayGetComp = bodyNear.Body.Instructions.Any(i =>
+                (i.OpCode == OpCodes.Callvirt || i.OpCode == OpCodes.Call) &&
+                i.Operand is GenericInstanceMethod gim &&
+                gim.Name == "GetComponent" &&
+                gim.GenericArguments.Count == 1 &&
+                gim.GenericArguments[0].Name == "BodyContactRelay");
+            Assert(hasRelayGetComp, "EntityCargoInteraction.BodyNearTick expected GetComponent<BodyContactRelay>() call");
+
+            var proxyT = FindType(revampAsm, "TLDRevamp.Net.EntityProxyPresentation");
+            Assert(proxyT?.Fields.Any(f => f.Name == "CopyFarShadowsM") == true, "EntityProxyPresentation.CopyFarShadowsM missing");
         }
     }
 }
